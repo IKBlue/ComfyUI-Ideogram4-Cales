@@ -1046,15 +1046,46 @@ class Ideogram4CanvasPanel {
                 // 找到 canvas_data widget 并更新
                 const widget = node.widgets?.find(w => w.name === 'canvas_data');
                 if (widget) {
+                    // 1. 更新 widget 值
                     widget.value = result.json;
+
+                    // 2. 同步更新 widgets_values 数组（ComfyUI 执行时使用）
+                    const wi = node.widgets.findIndex(w => w === widget);
+                    if (wi >= 0 && node.widgets_values) {
+                        node.widgets_values[wi] = result.json;
+                    }
+
+                    // 3. 触发 widget 回调（如果有）
+                    if (typeof widget.callback === 'function') {
+                        widget.callback(widget.value, widget);
+                    }
+
+                    // 4. 标记节点重绘
+                    node.setDirtyCanvas(true, true);
+
+                    // 5. 标记图为已变更（让 Queue Prompt 按钮亮起）
+                    if (graph) {
+                        graph.change();
+                    }
+
                     updated++;
                 }
             }
         }
 
         if (updated > 0) {
+            // 关闭面板并自动执行队列，让节点输出值刷新
             app.ui.dialog.close();
-            console.log(`[Ideogram4] 已更新 ${updated} 个节点的画布数据`);
+            console.log(`[Ideogram4] 已更新 ${updated} 个节点，自动执行队列...`);
+            // 自动排队执行，使 Python 端重新计算节点输出
+            if (!app.runningPrompt && typeof app.queuePrompt === 'function') {
+                // 延迟一小段时间确保 UI 已更新再执行
+                setTimeout(() => {
+                    app.queuePrompt(0).catch(err => {
+                        console.warn('[Ideogram4] 自动执行队列失败:', err);
+                    });
+                }, 100);
+            }
         } else {
             // 如果没有找到节点，提示用户
             console.warn('[Ideogram4] 未找到 Ideogram4 画布节点，请先添加一个');
