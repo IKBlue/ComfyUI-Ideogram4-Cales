@@ -1,3 +1,7 @@
+import { app } from "/scripts/app.js";
+
+console.log('[Ideogram4] 文件已加载!');
+
 /**
  * Ideogram4 Canvas - ComfyUI JS 前端画布扩展
  *
@@ -95,6 +99,14 @@ const SIZE_TIERS = { '1K': 1024, '2K': 2048 };
 // ============================================================
 // 工具函数
 // ============================================================
+function debounce(fn, delay) {
+    let timer = null;
+    return function(...args) {
+        clearTimeout(timer);
+        timer = setTimeout(() => fn.apply(this, args), delay);
+    };
+}
+
 function round64(n) {
     n = parseInt(n) || 64;
     return Math.max(64, Math.round(n / 64) * 64);
@@ -121,6 +133,20 @@ function parseRatio(ratioStr) {
     return [1, 1];
 }
 
+function gcd(a, b) {
+    a = Math.abs(a);
+    b = Math.abs(b);
+    while (b) { const t = b; b = a % b; a = t; }
+    return a;
+}
+
+function computeRatioString(w, h) {
+    w = parseInt(w) || 1;
+    h = parseInt(h) || 1;
+    const g = gcd(w, h);
+    return `${w/g}:${h/g}`;
+}
+
 function parseHexPalette(s) {
     if (!s) return [];
     if (Array.isArray(s)) return s.slice(0, 5);
@@ -144,6 +170,7 @@ function parseHexPalette(s) {
 const canvasState = {
     boxes: [],        // {x, y, w, h, type, text, desc, palette} (0-1 normalized)
     selectedIdx: -1,
+    drawMode: null,   // null=选择/移动, 'obj'=画物体, 'text'=画文字
     drawing: false,
     dragging: false,
     resizing: false,
@@ -153,6 +180,8 @@ const canvasState = {
     startBox: null,
     // 参数
     ratio: '1:1',
+    customWidth: 1024,
+    customHeight: 1024,
     sizeTier: '1K',
     quality: 'Default',
     highLevelDesc: '',
@@ -167,15 +196,18 @@ const canvasState = {
 };
 
 // ============================================================
-// ComfyUI Extension
+// 加载 CSS（自动推导路径，兼容不同文件夹名）
 // ============================================================
-import { app } from "/scripts/app.js";
-
-// 加载 CSS
-const cssLink = document.createElement('link');
-cssLink.rel = 'stylesheet';
-cssLink.href = 'extensions/ComfyUI-Ideogram4-BenBen/ideogram4_canvas.css';  // ComfyUI serves web/ files under extensions/<name>/
-document.head.appendChild(cssLink);
+(function loadCSS() {
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    // 使用 import.meta.url 获取当前模块路径（兼容 ES Module）
+    const moduleURL = new URL(import.meta.url);
+    const basePath = moduleURL.pathname.substring(0, moduleURL.pathname.lastIndexOf('/') + 1);
+    link.href = basePath + 'ideogram4_canvas.css';
+    document.head.appendChild(link);
+    console.log('[Ideogram4] CSS 已加载:', link.href);
+})();
 
 // ============================================================
 // 画布面板类
@@ -188,13 +220,22 @@ class Ideogram4CanvasPanel {
         this.canvasWrapper = null;
         this.outputTextarea = null;
         this.linkedNodeIds = new Set();
+        // 防抖自动发送到节点（用户停止操作 300ms 后触发）
+        this.debouncedSend = debounce(() => this.sendToNodes(), 300);
         this.buildPanel();
         this.setupCanvasEvents();
     }
 
+    // 自动更新：立即刷新预览 + 防抖推送到节点
+    autoUpdate() {
+        this.buildCaption();
+        this.debouncedSend();
+    }
+
     buildPanel() {
         this.panel = document.createElement('div');
-        this.panel.className = 'ideogram4-panel hidden';
+        this.panel.className = 'ideogram4-panel';
+        this.panel.style.display = 'none';  // 初始隐藏（使用 style 而非 class，避免 ComfyUI 全局 CSS 干扰）
         this.panel.innerHTML = this.getPanelHTML();
         document.body.appendChild(this.panel);
 
@@ -217,7 +258,7 @@ class Ideogram4CanvasPanel {
         <!-- 头部 -->
         <div class="ideogram4-header">
             <div class="ideogram4-header-title">
-                <span>🎨</span> Ideogram4 画布
+                Ideogram4 画布
             </div>
             <div class="ideogram4-header-actions">
                 <button class="ideogram4-header-btn" id="ideo4-btn-minimize" title="最小化">−</button>
@@ -250,6 +291,14 @@ class Ideogram4CanvasPanel {
                             <option value="Default" selected>Default</option>
                             <option value="Turbo">Turbo</option>
                         </select>
+                    </div>
+                    <div class="ideogram4-form-row">
+                        <label>宽 (px)</label>
+                        <input type="number" id="ideo4-width" value="1024" min="64" step="64" placeholder="宽度">
+                    </div>
+                    <div class="ideogram4-form-row">
+                        <label>高 (px)</label>
+                        <input type="number" id="ideo4-height" value="1024" min="64" step="64" placeholder="高度">
                     </div>
                     <div class="ideogram4-form-row">
                         <label>风格</label>
@@ -313,7 +362,14 @@ class Ideogram4CanvasPanel {
                     </div>
                     <div class="ideogram4-form-row" style="margin-top:6px">
                         <label>色板</label>
-                        <input type="text" id="ideo4-palette" placeholder="#FF0000, #00FF00, #0000FF">
+                        <div style="display:flex;gap:4px;flex:1">
+                            <input type="color" id="ideo4-global-color" value="#c4a87a" style="width:32px;padding:2px;flex:none;cursor:pointer">
+                            <input type="text" id="ideo4-palette" placeholder="#FF0000, #00FF00" style="flex:1">
+                        </div>
+                    </div>
+                    <div class="ideogram4-form-row">
+                        <label></label>
+                        <button class="ideogram4-tool-btn" id="ideo4-global-add-color" style="font-size:10px">添加色到色板</button>
                     </div>
                 </div>
 
@@ -337,23 +393,29 @@ class Ideogram4CanvasPanel {
                     </div>
                     <div class="ideogram4-form-row">
                         <label>色板</label>
-                        <input type="text" id="ideo4-elem-palette" placeholder="#FF0000, #00FF00">
+                        <div style="display:flex;gap:4px;flex:1">
+                            <input type="color" id="ideo4-elem-color" value="#6366f1" style="width:32px;padding:2px;flex:none;cursor:pointer">
+                            <input type="text" id="ideo4-elem-palette" placeholder="#FF0000, #00FF00" style="flex:1">
+                        </div>
+                    </div>
+                    <div class="ideogram4-form-row">
+                        <label></label>
+                        <button class="ideogram4-tool-btn" id="ideo4-elem-add-color" style="font-size:10px">添加当前色到色板</button>
                     </div>
                 </div>
 
-                <!-- JSON 输出 -->
+                <!-- JSON 输出（实时预览 + 复制） -->
                 <div class="ideogram4-output">
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-                        <span style="font-size:11px;color:#a5b4fc;font-weight:600">JSON 输出</span>
-                        <button class="ideogram4-tool-btn" id="ideo4-btn-copy" style="font-size:10px">📋 复制</button>
+                    <div class="ideogram4-output-header">
+                        <span>JSON 预览（实时自动更新）</span>
+                        <button class="ideogram4-tool-btn" id="ideo4-btn-copy" style="font-size:10px">复制</button>
                     </div>
-                    <textarea id="ideo4-output" readonly placeholder="构建的 JSON 提示词将显示在这里..."></textarea>
+                    <textarea id="ideo4-output" readonly placeholder="编辑画布参数后自动生成 JSON..."></textarea>
                 </div>
 
                 <!-- 操作按钮 -->
                 <div class="ideogram4-actions">
-                    <button class="ideogram4-action-btn primary" id="ideo4-btn-build">🔨 构建提示词</button>
-                    <button class="ideogram4-action-btn secondary" id="ideo4-btn-send">📤 发送到节点</button>
+                    <button class="ideogram4-action-btn secondary" id="ideo4-btn-send">同步到节点</button>
                 </div>
             </div>
 
@@ -362,18 +424,42 @@ class Ideogram4CanvasPanel {
                 <!-- 工具栏 -->
                 <div class="ideogram4-section">
                     <div class="ideogram4-toolbar">
-                        <button class="ideogram4-tool-btn" data-action="add-obj">📦 添加物体</button>
-                        <button class="ideogram4-tool-btn" data-action="add-text">📝 添加文字</button>
-                        <button class="ideogram4-tool-btn" data-action="delete">🗑️ 删除</button>
-                        <button class="ideogram4-tool-btn" data-action="clear">🧹 清空</button>
+                        <button class="ideogram4-tool-btn" data-action="add-obj">添加物体</button>
+                        <button class="ideogram4-tool-btn" data-action="add-text">添加文字</button>
+                        <button class="ideogram4-tool-btn" data-action="delete">删除</button>
+                        <button class="ideogram4-tool-btn" data-action="clear">清空</button>
                     </div>
                 </div>
 
                 <!-- 画布区域 -->
                 <div class="ideogram4-section">
-                    <div class="ideogram4-section-title">画布 (拖拽创建 / 选中移动 / 角点缩放)</div>
-                    <div class="ideogram4-canvas-wrapper">
+                    <div class="ideogram4-section-title" id="ideo4-canvas-title">画布 (拖拽创建 / 双击编辑 / 角点缩放)</div>
+                    <div class="ideogram4-canvas-wrapper" id="ideo4-canvas-wrapper">
                         <canvas id="ideo4-canvas" width="400" height="400"></canvas>
+                        <!-- 画布内联编辑浮层 -->
+                        <div class="ideogram4-inline-editor" id="ideo4-inline-editor" style="display:none">
+                            <div class="ideogram4-inline-header">
+                                <span id="ideo4-inline-title">编辑元素</span>
+                                <button class="ideogram4-inline-close" id="ideo4-inline-close">×</button>
+                            </div>
+                            <div class="ideogram4-inline-body">
+                                <div class="ideogram4-inline-row">
+                                    <label>描述</label>
+                                    <textarea id="ideo4-inline-desc" rows="2" placeholder="元素描述..."></textarea>
+                                </div>
+                                <div class="ideogram4-inline-row" id="ideo4-inline-text-row" style="display:none">
+                                    <label>文本</label>
+                                    <input type="text" id="ideo4-inline-text" placeholder="文字内容...">
+                                </div>
+                                <div class="ideogram4-inline-row">
+                                    <label>色板</label>
+                                    <div style="display:flex;gap:4px;flex:1">
+                                        <input type="color" id="ideo4-inline-color" value="#6366f1" style="width:30px;padding:1px;flex:none;cursor:pointer">
+                                        <input type="text" id="ideo4-inline-palette" placeholder="#FF0000, #00FF00" style="flex:1">
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
@@ -392,9 +478,17 @@ class Ideogram4CanvasPanel {
     resizeCanvas() {
         if (!this.canvasWrapper || !this.canvas) return;
         const rect = this.canvasWrapper.getBoundingClientRect();
-        const size = Math.floor(Math.min(rect.width, rect.height));
-        this.canvas.width = size;
-        this.canvas.height = size;
+        const aspectW = canvasState.customWidth || 1024;
+        const aspectH = canvasState.customHeight || 1024;
+        // 在 wrapper 内按比例缩放，取能完整显示的最大尺寸
+        const scale = Math.min(rect.width / aspectW, rect.height / aspectH);
+        const drawW = Math.floor(aspectW * scale);
+        const drawH = Math.floor(aspectH * scale);
+        this.canvas.width = Math.max(64, drawW);
+        this.canvas.height = Math.max(64, drawH);
+        // 更新 canvas 的内联 CSS 尺寸，使其居中显示
+        this.canvas.style.width = this.canvas.width + 'px';
+        this.canvas.style.height = this.canvas.height + 'px';
     }
 
     // ============================================================
@@ -552,11 +646,15 @@ class Ideogram4CanvasPanel {
 
         // 键盘事件
         document.addEventListener('keydown', (e) => {
-            if (this.panel.classList.contains('hidden')) return;
+            if (this.panel.style.display === 'none') return;
             if (e.key === 'Delete' || e.key === 'Backspace') {
                 // 确保不是在输入框中
                 if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
                 this.deleteSelected();
+            }
+            if (e.key === 'Escape' && canvasState.drawMode) {
+                canvasState.drawMode = null;
+                this.updateDrawModeButtons();
             }
         });
 
@@ -592,7 +690,18 @@ class Ideogram4CanvasPanel {
             }
         }
 
-        // 检查是否点击了已有框
+        // 绘制模式下：点击画布任意位置都开始绘制
+        if (canvasState.drawMode) {
+            canvasState.drawing = true;
+            canvasState.startX = mx;
+            canvasState.startY = my;
+            canvasState.startBox = { x: mx, y: my, w: 0, h: 0 };
+            canvasState.selectedIdx = -1;
+            this.updateElementEditor();
+            return;
+        }
+
+        // 选择模式下：检查是否点击了已有框
         const hitIdx = this.hitTestBox(pixelX, pixelY);
         if (hitIdx >= 0) {
             canvasState.selectedIdx = hitIdx;
@@ -606,13 +715,11 @@ class Ideogram4CanvasPanel {
             return;
         }
 
-        // 开始创建新框
-        canvasState.drawing = true;
-        canvasState.startX = mx;
-        canvasState.startY = my;
-        canvasState.startBox = { x: mx, y: my, w: 0, h: 0 };
+        // 选择模式下点击空白 → 取消选择
         canvasState.selectedIdx = -1;
         this.updateElementEditor();
+        this.updateElementList();
+        this.redraw();
     }
 
     onMouseMove(e) {
@@ -620,13 +727,13 @@ class Ideogram4CanvasPanel {
 
         if (canvasState.drawing) {
             const sb = canvasState.startBox;
-            sb.w = mx - sb.x;
-            sb.h = my - sb.y;
-            // 允许负方向拖拽
-            if (sb.w < 0) { sb.x = mx; sb.w = -sb.w; }
-            else { sb.x = canvasState.startX; }
-            if (sb.h < 0) { sb.y = my; sb.h = -sb.h; }
-            else { sb.y = canvasState.startY; }
+            // 保留原始起点，计算归一化矩形
+            const x1 = canvasState.startX, y1 = canvasState.startY;
+            const x2 = mx, y2 = my;
+            sb.x = Math.min(x1, x2);
+            sb.y = Math.min(y1, y2);
+            sb.w = Math.abs(x2 - x1);
+            sb.h = Math.abs(y2 - y1);
             this.redraw();
             return;
         }
@@ -668,26 +775,36 @@ class Ideogram4CanvasPanel {
     }
 
     onMouseUp(e) {
+        let changed = false;
         if (canvasState.drawing) {
             const sb = canvasState.startBox;
             // 只有框足够大才创建
             if (sb.w > 0.02 && sb.h > 0.02) {
+                const newType = canvasState.drawMode || 'obj';
                 canvasState.boxes.push({
                     x: sb.x, y: sb.y, w: sb.w, h: sb.h,
-                    type: 'obj', text: '', desc: '', palette: [],
+                    type: newType, text: '', desc: '', palette: [],
                 });
                 canvasState.selectedIdx = canvasState.boxes.length - 1;
                 this.updateElementEditor();
                 this.updateElementList();
+                changed = true;
             }
             canvasState.drawing = false;
             canvasState.startBox = null;
+            // 绘制后保持绘制模式（可连续创建），再次点击按钮或按 Esc 退出
+        }
+
+        // 拖拽/缩放完成后也触发预览
+        if (canvasState.dragging || canvasState.resizing) {
+            changed = true;
         }
 
         canvasState.dragging = false;
         canvasState.resizing = false;
         canvasState.resizeHandle = -1;
         this.redraw();
+        if (changed) this.autoUpdate();
     }
 
     onDoubleClick(e) {
@@ -695,13 +812,204 @@ class Ideogram4CanvasPanel {
         const hitIdx = this.hitTestBox(mx * this.canvas.width, my * this.canvas.height);
         if (hitIdx >= 0) {
             canvasState.selectedIdx = hitIdx;
-            const box = canvasState.boxes[hitIdx];
-            // 切换类型
-            box.type = box.type === 'obj' ? 'text' : 'obj';
             this.updateElementEditor();
             this.updateElementList();
             this.redraw();
+            this.showInlineEditor();
         }
+    }
+
+    // ============================================================
+    // 画布内联编辑
+    // ============================================================
+    showInlineEditor() {
+        const inlineEditor = this.panel.querySelector('#ideo4-inline-editor');
+        const wrapper = this.panel.querySelector('#ideo4-canvas-wrapper');
+        if (!inlineEditor || !wrapper || canvasState.selectedIdx < 0) return;
+
+        const box = canvasState.boxes[canvasState.selectedIdx];
+        const w = this.canvas.width;
+        const h = this.canvas.height;
+
+        // 计算元素在画布上的像素位置
+        const x = box.x * w;
+        const y = box.y * h;
+        const bw = box.w * w;
+        const bh = box.h * h;
+
+        // 获取 wrapper 的实际显示尺寸
+        const wrapperRect = wrapper.getBoundingClientRect();
+        const scaleX = wrapperRect.width / w;
+        const scaleY = wrapperRect.height / h;
+
+        // 将元素位置映射到 wrapper 的百分比
+        const pLeft = (x / w) * 100;
+        const pTop = (y / h) * 100;
+        const pWidth = (bw / w) * 100;
+
+        // 设置浮层位置（在元素上方）
+        const floatTop = Math.max(0, pTop - 15);
+        inlineEditor.style.left = Math.max(0, Math.min(100 - pWidth, pLeft)) + '%';
+        inlineEditor.style.top = floatTop + '%';
+        inlineEditor.style.width = Math.min(100, pWidth + 10) + '%';
+        inlineEditor.style.display = '';
+
+        // 填充数据
+        this.panel.querySelector('#ideo4-inline-title').textContent =
+            '编辑元素 #' + (canvasState.selectedIdx + 1) + ' (' + (box.type === 'text' ? '文字' : '物体') + ')';
+        this.panel.querySelector('#ideo4-inline-desc').value = box.desc || '';
+        this.panel.querySelector('#ideo4-inline-text').value = box.text || '';
+        this.panel.querySelector('#ideo4-inline-text-row').style.display = box.type === 'text' ? '' : 'none';
+        const palStr = (box.palette || []).join(', ');
+        this.panel.querySelector('#ideo4-inline-palette').value = palStr;
+        const pal = parseHexPalette(palStr);
+        this.panel.querySelector('#ideo4-inline-color').value = pal.length > 0 ? pal[0] : '#6366f1';
+
+        // 聚焦描述
+        setTimeout(() => this.panel.querySelector('#ideo4-inline-desc')?.focus(), 100);
+    }
+
+    hideInlineEditor() {
+        const el = this.panel.querySelector('#ideo4-inline-editor');
+        if (el) el.style.display = 'none';
+    }
+
+    // 绑定内联编辑器事件
+    bindInlineEditor() {
+        // 关闭按钮
+        this.panel.querySelector('#ideo4-inline-close')?.addEventListener('click', () => this.hideInlineEditor());
+
+        // 描述变更
+        this.panel.querySelector('#ideo4-inline-desc')?.addEventListener('input', () => {
+            if (canvasState.selectedIdx < 0) return;
+            canvasState.boxes[canvasState.selectedIdx].desc = this.panel.querySelector('#ideo4-inline-desc').value;
+            this.updateElementList();
+            this.redraw();
+            this.autoUpdate();
+        });
+
+        // 文本内容变更
+        this.panel.querySelector('#ideo4-inline-text')?.addEventListener('input', () => {
+            if (canvasState.selectedIdx < 0) return;
+            canvasState.boxes[canvasState.selectedIdx].text = this.panel.querySelector('#ideo4-inline-text').value;
+            this.updateElementList();
+            this.redraw();
+            this.autoUpdate();
+        });
+
+        // 颜色选择器变更 → 添加到色板
+        this.panel.querySelector('#ideo4-inline-color')?.addEventListener('change', () => {
+            if (canvasState.selectedIdx < 0) return;
+            const colorInput = this.panel.querySelector('#ideo4-inline-color');
+            const paletteInput = this.panel.querySelector('#ideo4-inline-palette');
+            const newColor = colorInput.value.toUpperCase();
+            const existing = parseHexPalette(paletteInput.value);
+            if (!existing.includes(newColor)) {
+                existing.push(newColor);
+                paletteInput.value = existing.join(', ');
+                canvasState.boxes[canvasState.selectedIdx].palette = existing;
+                this.updateElementList();
+                this.redraw();
+                this.autoUpdate();
+            }
+        });
+
+        // 色板文本变更
+        this.panel.querySelector('#ideo4-inline-palette')?.addEventListener('input', () => {
+            if (canvasState.selectedIdx < 0) return;
+            const val = this.panel.querySelector('#ideo4-inline-palette').value;
+            canvasState.boxes[canvasState.selectedIdx].palette = parseHexPalette(val);
+            this.redraw();
+            this.autoUpdate();
+        });
+
+        // 点击画布外空白区域关闭内联编辑器
+        this.canvas?.addEventListener('mousedown', (e) => {
+            const inlineEditor = this.panel.querySelector('#ideo4-inline-editor');
+            if (!inlineEditor || inlineEditor.style.display === 'none') return;
+            // 如果点击的不是内联编辑器本身
+            if (e.target !== inlineEditor && !inlineEditor.contains(e.target)) {
+                // 点击的是画布上的框 → 不关闭（让 onMouseDown 处理选中）
+                // 点击的是空白区域 → 关闭
+                const [mx, my] = this.getCanvasCoords(e);
+                const hitIdx = this.hitTestBox(mx * this.canvas.width, my * this.canvas.height);
+                if (hitIdx < 0) {
+                    this.hideInlineEditor();
+                }
+            }
+        });
+    }
+
+    // 更新绘制模式按钮的高亮状态 + 提示
+    updateDrawModeButtons() {
+        const objBtn = this.panel.querySelector('[data-action="add-obj"]');
+        const textBtn = this.panel.querySelector('[data-action="add-text"]');
+
+        if (canvasState.drawMode === 'obj') {
+            objBtn.classList.add('active');
+            objBtn.classList.add('active');
+            objBtn.textContent = '绘制中... (点击取消)';
+            textBtn.classList.remove('active');
+            textBtn.textContent = '添加文字';
+        } else if (canvasState.drawMode === 'text') {
+            textBtn.classList.add('active');
+            textBtn.textContent = '绘制中... (点击取消)';
+            objBtn.classList.remove('active');
+            objBtn.textContent = '添加物体';
+        } else {
+            objBtn.classList.remove('active');
+            objBtn.textContent = '添加物体';
+            textBtn.classList.remove('active');
+            textBtn.textContent = '添加文字';
+        }
+
+        // 更新画布光标和提示
+        if (this.canvas) {
+            if (canvasState.drawMode === 'obj') {
+                this.canvas.style.cursor = 'crosshair';
+            } else if (canvasState.drawMode === 'text') {
+                this.canvas.style.cursor = 'text';
+            } else {
+                this.canvas.style.cursor = 'default';
+            }
+        }
+
+        // 更新画布标题提示
+        const title = this.panel.querySelector('#ideo4-canvas-title');
+        if (title) {
+            if (canvasState.drawMode === 'obj') {
+                title.textContent = '绘制物体模式 - 在画布上拖拽创建';
+            } else if (canvasState.drawMode === 'text') {
+                title.textContent = '绘制文字模式 - 在画布上拖拽创建';
+            } else {
+                title.textContent = '画布 (拖拽创建 / 双击编辑 / 角点缩放)';
+            }
+        }
+    }
+
+    // 比例变更时同步画布尺寸（使用实际宽高）
+    updateCanvasRatioStyle() {
+        if (!this.canvasWrapper) return;
+        const w = canvasState.customWidth || 1024;
+        const h = canvasState.customHeight || 1024;
+        this.canvasWrapper.style.aspectRatio = w + '/' + h;
+        setTimeout(() => {
+            this.resizeCanvas();
+            this.redraw();
+        }, 50);
+    }
+
+    // 根据当前比例和尺寸等级同步宽高输入
+    syncDimensionsFromRatio() {
+        const [rw, rh] = parseRatio(canvasState.ratio);
+        const [w, h] = dimensionsForRatio(rw, rh, canvasState.sizeTier);
+        canvasState.customWidth = w;
+        canvasState.customHeight = h;
+        const wEl = this.panel.querySelector('#ideo4-width');
+        const hEl = this.panel.querySelector('#ideo4-height');
+        if (wEl) wEl.value = w;
+        if (hEl) hEl.value = h;
+        this.updateCanvasRatioStyle();
     }
 
     // ============================================================
@@ -713,42 +1021,48 @@ class Ideogram4CanvasPanel {
 
         // 关闭/最小化
         this.panel.querySelector('#ideo4-btn-close').addEventListener('click', () => {
-            this.panel.classList.add('hidden');
+            this.hide();
         });
         this.panel.querySelector('#ideo4-btn-minimize').addEventListener('click', () => {
             const body = this.panel.querySelector('.ideogram4-body');
             body.style.display = body.style.display === 'none' ? '' : 'none';
         });
 
-        // 工具栏
+        // 工具栏：模式切换 + 操作
         this.panel.querySelectorAll('[data-action]').forEach(btn => {
             btn.addEventListener('click', () => {
                 const action = btn.dataset.action;
-                if (action === 'add-obj') this.addElement('obj');
-                else if (action === 'add-text') this.addElement('text');
-                else if (action === 'delete') this.deleteSelected();
-                else if (action === 'clear') this.clearAll();
+                if (action === 'add-obj') {
+                    // 切换物体绘制模式
+                    if (canvasState.drawMode === 'obj') {
+                        canvasState.drawMode = null;
+                    } else {
+                        canvasState.drawMode = 'obj';
+                    }
+                    this.updateDrawModeButtons();
+                }
+                else if (action === 'add-text') {
+                    // 切换文字绘制模式
+                    if (canvasState.drawMode === 'text') {
+                        canvasState.drawMode = null;
+                    } else {
+                        canvasState.drawMode = 'text';
+                    }
+                    this.updateDrawModeButtons();
+                }
+                else if (action === 'delete') { this.deleteSelected(); this.autoUpdate(); }
+                else if (action === 'clear') { this.clearAll(); this.autoUpdate(); }
             });
         });
 
-        // 比例按钮
-        this.panel.querySelectorAll('[data-ratio]').forEach(btn => {
-            btn.addEventListener('click', () => {
-                canvasState.ratio = btn.dataset.ratio;
-                this.panel.querySelectorAll('.ideogram4-ratio-btn').forEach(b => b.classList.remove('active'));
-                btn.classList.add('active');
-            });
-        });
-
-        // 参数控件
+        // 参数控件（更新 canvasState + 触发自动预览）
         const bindInput = (id, key) => {
             const el = this.panel.querySelector(`#${id}`);
             if (el) {
-                el.addEventListener('input', () => { canvasState[key] = el.value; });
-                el.addEventListener('change', () => { canvasState[key] = el.value; });
+                el.addEventListener('input', () => { canvasState[key] = el.value; this.autoUpdate(); });
+                el.addEventListener('change', () => { canvasState[key] = el.value; this.autoUpdate(); });
             }
         };
-        bindInput('ideo4-size-tier', 'sizeTier');
         bindInput('ideo4-quality', 'quality');
         bindInput('ideo4-style', 'style');
         bindInput('ideo4-hld', 'highLevelDesc');
@@ -760,14 +1074,72 @@ class Ideogram4CanvasPanel {
         bindInput('ideo4-artstyle', 'artStyle');
         bindInput('ideo4-palette', 'colorPalette');
 
+        // ---- 尺寸输入（64取整 + 比例同步） ----
+        const syncFromDimensions = () => {
+            const wEl = this.panel.querySelector('#ideo4-width');
+            const hEl = this.panel.querySelector('#ideo4-height');
+            if (!wEl || !hEl) return;
+            let w = round64(parseInt(wEl.value) || 1024);
+            let h = round64(parseInt(hEl.value) || 1024);
+            if (w < 64) w = 64;
+            if (h < 64) h = 64;
+            wEl.value = w;
+            hEl.value = h;
+            canvasState.customWidth = w;
+            canvasState.customHeight = h;
+            // 计算比例并更新按钮激活状态
+            const ratioStr = computeRatioString(w, h);
+            canvasState.ratio = ratioStr;
+            this.panel.querySelectorAll('.ideogram4-ratio-btn').forEach(b => {
+                b.classList.toggle('active', b.dataset.ratio === ratioStr);
+            });
+            this.updateCanvasRatioStyle();
+            this.autoUpdate();
+        };
+
+        this.panel.querySelector('#ideo4-width')?.addEventListener('input', syncFromDimensions);
+        this.panel.querySelector('#ideo4-width')?.addEventListener('change', syncFromDimensions);
+        this.panel.querySelector('#ideo4-height')?.addEventListener('input', syncFromDimensions);
+        this.panel.querySelector('#ideo4-height')?.addEventListener('change', syncFromDimensions);
+
+        // 尺寸等级切换时同步宽高 + 触发预览
+        const onSizeTierChange = () => {
+            const el = this.panel.querySelector('#ideo4-size-tier');
+            if (el) canvasState.sizeTier = el.value;
+            this.syncDimensionsFromRatio();
+            this.autoUpdate();
+        };
+        this.panel.querySelector('#ideo4-size-tier')?.addEventListener('change', onSizeTierChange);
+        this.panel.querySelector('#ideo4-size-tier')?.addEventListener('input', onSizeTierChange);
+
+        // 全局色板：颜色选择器添加色
+        this.panel.querySelector('#ideo4-global-add-color')?.addEventListener('click', () => {
+            const colorInput = this.panel.querySelector('#ideo4-global-color');
+            const paletteInput = this.panel.querySelector('#ideo4-palette');
+            if (!colorInput || !paletteInput) return;
+            const newColor = colorInput.value.toUpperCase();
+            const existing = parseHexPalette(paletteInput.value);
+            if (!existing.includes(newColor)) {
+                existing.push(newColor);
+                paletteInput.value = existing.join(', ');
+                canvasState.colorPalette = paletteInput.value;
+                this.autoUpdate();
+            }
+        });
+        // 颜色选择器变更时自动添加
+        this.panel.querySelector('#ideo4-global-color')?.addEventListener('change', () => {
+            this.panel.querySelector('#ideo4-global-add-color')?.click();
+        });
+
         // 风格切换时显示/隐藏对应区域
         this.panel.querySelector('#ideo4-style').addEventListener('change', (e) => {
             canvasState.style = e.target.value;
             this.panel.querySelector('#ideo4-photo-section').style.display = e.target.value === 'photo' ? '' : 'none';
             this.panel.querySelector('#ideo4-artstyle-section').style.display = e.target.value === 'art_style' ? '' : 'none';
+            this.autoUpdate();
         });
 
-        // 预设标签点击
+        // 预设标签点击（更新输入框 + 触发预览）
         this.panel.querySelectorAll('.ideogram4-tag').forEach(tag => {
             tag.addEventListener('click', () => {
                 const field = tag.dataset.field;
@@ -776,16 +1148,17 @@ class Ideogram4CanvasPanel {
                 if (input) {
                     input.value = input.value ? input.value + ', ' + value : value;
                     canvasState[field] = input.value;
+                    this.autoUpdate();
                 }
             });
         });
 
-        // 元素编辑控件
+        // 元素编辑控件（含自动预览）
         const bindElemInput = (id, key) => {
             const el = this.panel.querySelector(`#${id}`);
             if (el) {
-                el.addEventListener('input', () => this.updateSelectedElement(key, el.value));
-                el.addEventListener('change', () => this.updateSelectedElement(key, el.value));
+                el.addEventListener('input', () => { this.updateSelectedElement(key, el.value); this.autoUpdate(); });
+                el.addEventListener('change', () => { this.updateSelectedElement(key, el.value); this.autoUpdate(); });
             }
         };
         bindElemInput('ideo4-elem-type', 'type');
@@ -798,13 +1171,31 @@ class Ideogram4CanvasPanel {
             this.panel.querySelector('#ideo4-elem-text-row').style.display = e.target.value === 'text' ? '' : 'none';
         });
 
-        // 构建提示词按钮
-        this.panel.querySelector('#ideo4-btn-build').addEventListener('click', () => this.buildCaption());
+        // 颜色选择器：点击添加当前颜色到色板
+        this.panel.querySelector('#ideo4-elem-add-color')?.addEventListener('click', () => {
+            const colorInput = this.panel.querySelector('#ideo4-elem-color');
+            const paletteInput = this.panel.querySelector('#ideo4-elem-palette');
+            if (!colorInput || !paletteInput) return;
+            const newColor = colorInput.value.toUpperCase();
+            const existing = parseHexPalette(paletteInput.value);
+            if (!existing.includes(newColor)) {
+                existing.push(newColor);
+                paletteInput.value = existing.join(', ');
+                this.updateSelectedElement('palette', paletteInput.value);
+                this.autoUpdate();
+            }
+        });
 
-        // 发送到节点按钮
+        // 颜色选择器：直接选色时添加到色板
+        this.panel.querySelector('#ideo4-elem-color')?.addEventListener('change', () => {
+            // 自动添加颜色到色板
+            this.panel.querySelector('#ideo4-elem-add-color')?.click();
+        });
+
+        // ---- 一键发送到节点（构建 + 发送） ----
         this.panel.querySelector('#ideo4-btn-send').addEventListener('click', () => this.sendToNodes());
 
-        // 复制按钮
+        // ---- 复制按钮 ----
         this.panel.querySelector('#ideo4-btn-copy').addEventListener('click', () => {
             if (this.outputTextarea && this.outputTextarea.value) {
                 navigator.clipboard.writeText(this.outputTextarea.value).then(() => {
@@ -812,6 +1203,26 @@ class Ideogram4CanvasPanel {
                 });
             }
         });
+
+        // ---- 比例按钮（触发预览 + 更新画布尺寸 + 同步宽高输入） ----
+        this.panel.querySelectorAll('[data-ratio]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                canvasState.ratio = btn.dataset.ratio;
+                this.panel.querySelectorAll('.ideogram4-ratio-btn').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                this.syncDimensionsFromRatio();
+                this.autoUpdate();
+            });
+        });
+
+        // ---- 绑定内联编辑器事件 ----
+        this.bindInlineEditor();
+
+        // ---- 初始自动预览（同步尺寸 + 比例） ----
+        setTimeout(() => {
+            this.syncDimensionsFromRatio();
+            this.autoUpdate();
+        }, 100);
     }
 
     // ============================================================
@@ -914,7 +1325,14 @@ class Ideogram4CanvasPanel {
         this.panel.querySelector('#ideo4-elem-type').value = box.type;
         this.panel.querySelector('#ideo4-elem-desc').value = box.desc || '';
         this.panel.querySelector('#ideo4-elem-text').value = box.text || '';
-        this.panel.querySelector('#ideo4-elem-palette').value = (box.palette || []).join(', ');
+        const paletteStr = (box.palette || []).join(', ');
+        this.panel.querySelector('#ideo4-elem-palette').value = paletteStr;
+        // 同步颜色选择器：如果有色板，取第一个颜色；否则用默认色
+        const colorInput = this.panel.querySelector('#ideo4-elem-color');
+        if (colorInput) {
+            const pal = parseHexPalette(paletteStr);
+            colorInput.value = pal.length > 0 ? pal[0] : '#c4a87a';
+        }
         this.panel.querySelector('#ideo4-elem-text-row').style.display = box.type === 'text' ? '' : 'none';
     }
 
@@ -963,6 +1381,7 @@ class Ideogram4CanvasPanel {
     // 构建 JSON Caption
     // ============================================================
     buildCaption() {
+        // 从自定义宽高计算简化比例（如 1920×1080 → 16:9）
         const [rw, rh] = parseRatio(canvasState.ratio);
         const [width, height] = dimensionsForRatio(rw, rh, canvasState.sizeTier);
 
@@ -1046,27 +1465,75 @@ class Ideogram4CanvasPanel {
                 // 找到 canvas_data widget 并更新
                 const widget = node.widgets?.find(w => w.name === 'canvas_data');
                 if (widget) {
-                    // 1. 更新 widget 值
+                    const wi = node.widgets.findIndex(w => w === widget);
+
+                    // ---- 调试：打印 widget 结构 ----
+                    console.log('[Ideogram4] 更新 canvas_data widget:', {
+                        widgetName: widget.name,
+                        widgetType: widget.type,
+                        hasElement: !!widget.element,
+                        hasCanvas: !!widget.canvas,
+                        computedValue: typeof widget.computeValue === 'function',
+                        widgetKeys: Object.keys(widget).filter(k => k !== 'parent' && k !== 'graph'),
+                    });
+
+                    // ---- 方法1: 直接设置 widget.value ----
                     widget.value = result.json;
 
-                    // 2. 同步更新 widgets_values 数组（ComfyUI 执行时使用）
-                    const wi = node.widgets.findIndex(w => w === widget);
-                    if (wi >= 0 && node.widgets_values) {
+                    // ---- 方法2: 更新 widgets_values ----
+                    if (wi >= 0) {
+                        if (!node.widgets_values) {
+                            node.widgets_values = [];
+                        }
                         node.widgets_values[wi] = result.json;
                     }
 
-                    // 3. 触发 widget 回调（如果有）
+                    // ---- 方法3: 尝试所有可能的 DOM 元素引用 ----
+                    const domCandidates = [
+                        widget.element,
+                        widget.canvas,
+                        node.widgets_area?.querySelector('textarea'),
+                        node.widgets_area?.querySelector('input'),
+                    ];
+                    for (const el of domCandidates) {
+                        if (el && typeof el.value !== 'undefined') {
+                            const oldVal = el.value;
+                            el.value = result.json;
+                            el.dispatchEvent(new Event('input', { bubbles: true }));
+                            console.log('[Ideogram4] 更新 DOM 元素:', {
+                                tag: el.tagName,
+                                oldLen: oldVal?.length,
+                                newLen: result.json.length,
+                            });
+                        }
+                    }
+
+                    // ---- 方法4: 尝试通过 widget.computeValue 更新（部分 ComfyUI 版本）----
+                    if (typeof widget.computeValue === 'function') {
+                        const orig = widget.computeValue;
+                        widget.computeValue = () => {
+                            try { return orig.call(widget); } catch(e) {}
+                            return result.json;
+                        };
+                        console.log('[Ideogram4] 已覆盖 computeValue');
+                    }
+
+                    // ---- 方法5: 跳过 widget.setValue（ComfyUI 内部有参数格式限制，会报错）----
+                    // 值已通过 widget.value、widgets_values、DOM 元素三种方式更新
+
+                    // ---- 方法6: 尝试通过 node.setProperty 存储（序列化时会包含）----
+                    try {
+                        node.setProperty?.('canvas_data', result.json);
+                    } catch(e) {}
+
+                    // ---- 触发 widget 回调 ----
                     if (typeof widget.callback === 'function') {
-                        widget.callback(widget.value, widget);
+                        try { widget.callback(result.json, widget); } catch (e) {}
                     }
 
-                    // 4. 标记节点重绘
+                    // ---- 标记变更 ----
                     node.setDirtyCanvas(true, true);
-
-                    // 5. 标记图为已变更（让 Queue Prompt 按钮亮起）
-                    if (graph) {
-                        graph.change();
-                    }
+                    graph.change();
 
                     updated++;
                 }
@@ -1086,17 +1553,18 @@ class Ideogram4CanvasPanel {
     // 显示/隐藏
     // ============================================================
     show() {
-        this.panel.classList.remove('hidden');
+        // 使用 style 直接控制 display，确保不被 ComfyUI 全局 CSS 覆盖
+        this.panel.style.display = 'flex';
         this.resizeCanvas();
         this.redraw();
     }
 
     hide() {
-        this.panel.classList.add('hidden');
+        this.panel.style.display = 'none';
     }
 
     toggle() {
-        if (this.panel.classList.contains('hidden')) {
+        if (this.panel.style.display === 'none' || this.panel.classList.contains('hidden')) {
             this.show();
         } else {
             this.hide();
@@ -1109,37 +1577,151 @@ class Ideogram4CanvasPanel {
 // ============================================================
 let canvasPanel = null;
 
+/** 打开画布面板的全局函数（可被任意按钮/调试调用） */
+window.__Ideogram4OpenCanvas = () => {
+    console.log('[Ideogram4] 尝试打开画布面板...');
+    if (canvasPanel) {
+        try {
+            canvasPanel.show();
+            console.log('[Ideogram4] 画布面板已打开');
+        } catch(e) {
+            console.error('[Ideogram4] 打开面板失败:', e);
+        }
+    } else {
+        console.warn('[Ideogram4] canvasPanel 尚未初始化');
+    }
+};
+
 app.registerExtension({
     name: "Ideogram4.BenBen.Canvas",
 
     async setup() {
         // 初始化画布面板
+        console.log('[Ideogram4] 开始初始化面板...');
         canvasPanel = new Ideogram4CanvasPanel();
+        console.log('[Ideogram4] 面板初始化完成');
 
-        // 在 ComfyUI 菜单中添加打开画布的按钮
-        const menu = document.querySelector('.comfy-menu-handle');
-        if (menu) {
-            const btn = document.createElement('button');
-            btn.textContent = '🎨 Ideogram4 画布';
-            btn.className = 'ideogram4-menu-btn';
-            btn.style.cssText = 'width:100%;padding:6px 12px;background:linear-gradient(135deg,#4338ca,#6366f1);color:white;border:none;border-radius:4px;cursor:pointer;font-size:12px;font-weight:600;margin:4px 0;';
-            btn.addEventListener('click', () => canvasPanel.toggle());
-            menu.appendChild(btn);
+        // ---- 通用函数：往菜单容器加按钮 ----
+        const addMenuBtn = () => {
+            const selectors = [
+                '.comfy-menu',           // ComfyUI V1
+                '.comfyui-menu',         // ComfyUI V3
+                '.comfy-menu-handle',    // 旧版 handle
+                '.comfyui-sidebar',      // V3 sidebar
+                '.comfyui-toolbar',      // V3 toolbar
+            ];
+            for (const sel of selectors) {
+                const menu = document.querySelector(sel);
+                if (menu) {
+                    // 避免重复添加
+                    if (menu.querySelector('.ideogram4-menu-btn')) return true;
+                    const btn = document.createElement('button');
+                    btn.textContent = 'Ideogram4 画布';
+                    btn.className = 'ideogram4-menu-btn';
+                    btn.onclick = (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        window.__Ideogram4OpenCanvas();
+                    };
+                    menu.appendChild(btn);
+                    console.log('[Ideogram4] 菜单按钮已添加到:', sel);
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        if (!addMenuBtn()) {
+            console.log('[Ideogram4] 等待菜单容器出现...');
+            const observer = new MutationObserver(() => {
+                if (addMenuBtn()) {
+                    observer.disconnect();
+                }
+            });
+            observer.observe(document.body, { childList: true, subtree: true });
+        }
+
+        // ---- 浮动按钮（永远保证可点击） ----
+        if (!document.querySelector('.ideogram4-float-btn')) {
+            const floatBtn = document.createElement('button');
+            floatBtn.className = 'ideogram4-float-btn';
+            floatBtn.textContent = '🎨';
+            floatBtn.title = '打开 Ideogram4 画布';
+            floatBtn.onclick = (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                window.__Ideogram4OpenCanvas();
+            };
+            document.body.appendChild(floatBtn);
+            console.log('[Ideogram4] 浮动按钮已添加');
         }
     },
 
     async beforeRegisterNodeDef(nodeType, nodeData, app) {
-        // 为 Ideogram4Canvas 节点添加自定义 widget
+        console.log('[Ideogram4] beforeRegisterNodeDef 触发:', nodeData.name);
+        
         if (nodeData.name === 'Ideogram4Canvas') {
-            // 节点已注册，可以在这里添加额外的 UI 逻辑
+            console.log('[Ideogram4] 找到 Ideogram4Canvas，正在添加按钮...');
+            
             const origOnCreated = nodeType.prototype.onNodeCreated;
+            
             nodeType.prototype.onNodeCreated = function() {
                 if (origOnCreated) origOnCreated.apply(this, arguments);
-                // 添加一个按钮 widget 打开画布面板
-                if (!this.addWidget) return;
-                this.addWidget('button', '打开画布', 'open_canvas', () => {
-                    if (canvasPanel) canvasPanel.show();
-                });
+                
+                // 方法1: 标准 ComfyUI V1 addWidget
+                if (typeof this.addWidget === 'function') {
+                    try {
+                        this.addWidget('button', '打开画布', 'open_canvas', () => {
+                            window.__Ideogram4OpenCanvas();
+                        });
+                        console.log('[Ideogram4] addWidget 按钮成功');
+                        return;
+                    } catch(e) {
+                        console.warn('[Ideogram4] addWidget 异常:', e);
+                    }
+                }
+                
+                // 方法2: 延迟等待 DOM 就绪后追加按钮
+                const tryAddDomBtn = () => {
+                    if (!this.widgets_area || !this.widgets_area.appendChild) return false;
+                    // 避免重复添加
+                    if (this.querySelector && this.querySelector('.ideo4-open-canvas-btn')) return true;
+                    try {
+                        const btn = document.createElement('button');
+                        btn.textContent = '打开画布';
+                        btn.className = 'ideo4-open-canvas-btn';
+                        btn.onclick = (e) => {
+                            e.stopPropagation();
+                            e.preventDefault();
+                            window.__Ideogram4OpenCanvas();
+                        };
+                        this.widgets_area.appendChild(btn);
+                        console.log('[Ideogram4] DOM 按钮添加成功');
+                        return true;
+                    } catch(e2) {
+                        console.warn('[Ideogram4] DOM 添加按钮失败:', e2);
+                        return false;
+                    }
+                };
+                
+                if (!tryAddDomBtn()) {
+                    // 延迟重试（等待 widgets_area 渲染完成）
+                    setTimeout(() => tryAddDomBtn(), 500);
+                }
+            };
+            
+            // 添加节点双击/点击处理（无论按钮是否存在，点击节点也能打开画布）
+            const origOnMouseDown = nodeType.prototype.onMouseDown;
+            nodeType.prototype.onMouseDown = function(e) {
+                if (origOnMouseDown) origOnMouseDown.apply(this, arguments);
+                // 双击节点标题区域打开画布
+            };
+            
+            // 在节点上添加一个可点击的标记（onDrawForeground 绘制提示）
+            const origOnDrawForeground = nodeType.prototype.onDrawForeground;
+            nodeType.prototype.onDrawForeground = function(ctx) {
+                if (origOnDrawForeground) origOnDrawForeground.apply(this, arguments);
+                // 可以在这里绘制额外提示
             };
         }
     },
