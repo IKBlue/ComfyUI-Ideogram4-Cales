@@ -225,160 +225,166 @@ class Ideogram4CanvasPanel {
             </div>
         </div>
 
-        <!-- 内容区 -->
+        <!-- 内容区：左右布局 -->
         <div class="ideogram4-body">
-            <!-- 工具栏 -->
-            <div class="ideogram4-section">
-                <div class="ideogram4-toolbar">
-                    <button class="ideogram4-tool-btn" data-action="add-obj">📦 添加物体</button>
-                    <button class="ideogram4-tool-btn" data-action="add-text">📝 添加文字</button>
-                    <button class="ideogram4-tool-btn" data-action="delete">🗑️ 删除</button>
-                    <button class="ideogram4-tool-btn" data-action="clear">🧹 清空</button>
-                </div>
-            </div>
-
-            <!-- 画布区域 -->
-            <div class="ideogram4-section">
-                <div class="ideogram4-section-title">画布 (拖拽创建 / 选中移动 / 角点缩放)</div>
-                <div class="ideogram4-canvas-wrapper">
-                    <canvas id="ideo4-canvas" width="400" height="400"></canvas>
-                </div>
-            </div>
-
-            <!-- 参数设置 -->
-            <div class="ideogram4-section">
-                <div class="ideogram4-section-title">画面参数</div>
-                <div class="ideogram4-form-row">
-                    <label>比例</label>
-                    <div class="ideogram4-ratio-group" id="ideo4-ratio-group">
-                        ${RATIO_PRESETS.map(r => `<button class="ideogram4-ratio-btn ${r === '1:1' ? 'active' : ''}" data-ratio="${r}">${r}</button>`).join('')}
+            <!-- ====== 左侧：控制面板 ====== -->
+            <div class="ideogram4-body-left">
+                <!-- 画面参数 -->
+                <div class="ideogram4-section">
+                    <div class="ideogram4-section-title">画面参数</div>
+                    <div class="ideogram4-form-row">
+                        <label>比例</label>
+                        <div class="ideogram4-ratio-group" id="ideo4-ratio-group">
+                            ${RATIO_PRESETS.map(r => `<button class="ideogram4-ratio-btn ${r === '1:1' ? 'active' : ''}" data-ratio="${r}">${r}</button>`).join('')}
+                        </div>
+                    </div>
+                    <div class="ideogram4-form-row">
+                        <label>尺寸</label>
+                        <select id="ideo4-size-tier">
+                            <option value="1K">1K (1024px)</option>
+                            <option value="2K">2K (2048px)</option>
+                        </select>
+                        <label>质量</label>
+                        <select id="ideo4-quality">
+                            <option value="Quality">Quality</option>
+                            <option value="Default" selected>Default</option>
+                            <option value="Turbo">Turbo</option>
+                        </select>
+                    </div>
+                    <div class="ideogram4-form-row">
+                        <label>风格</label>
+                        <select id="ideo4-style">
+                            <option value="none">无</option>
+                            <option value="photo">照片</option>
+                            <option value="art_style">艺术风格</option>
+                        </select>
+                    </div>
+                    <div class="ideogram4-form-row">
+                        <label>整体描述</label>
+                        <textarea id="ideo4-hld" rows="2" placeholder="描述画面的整体场景和主题..."></textarea>
+                    </div>
+                    <div class="ideogram4-form-row">
+                        <label>背景</label>
+                        <textarea id="ideo4-bg" rows="2" placeholder="描述背景环境..."></textarea>
                     </div>
                 </div>
-                <div class="ideogram4-form-row">
-                    <label>尺寸</label>
-                    <select id="ideo4-size-tier">
-                        <option value="1K">1K (1024px)</option>
-                        <option value="2K">2K (2048px)</option>
-                    </select>
-                    <label>质量</label>
-                    <select id="ideo4-quality">
-                        <option value="Quality">Quality</option>
-                        <option value="Default" selected>Default</option>
-                        <option value="Turbo">Turbo</option>
-                    </select>
-                </div>
-                <div class="ideogram4-form-row">
-                    <label>风格</label>
-                    <select id="ideo4-style">
-                        <option value="none">无</option>
-                        <option value="photo">照片</option>
-                        <option value="art_style">艺术风格</option>
-                    </select>
-                </div>
-                <div class="ideogram4-form-row">
-                    <label>整体描述</label>
-                    <textarea id="ideo4-hld" rows="2" placeholder="描述画面的整体场景和主题..."></textarea>
-                </div>
-                <div class="ideogram4-form-row">
-                    <label>背景</label>
-                    <textarea id="ideo4-bg" rows="2" placeholder="描述背景环境..."></textarea>
-                </div>
-            </div>
 
-            <!-- 高级选项 -->
-            <div class="ideogram4-section">
-                <div class="ideogram4-section-title">高级选项</div>
-                <div class="ideogram4-form-row">
-                    <label>美学</label>
-                    <input type="text" id="ideo4-aesthetics" placeholder="如: moody, cinematic">
-                </div>
-                <div class="ideogram4-tag-group" id="ideo4-aesthetics-tags">
-                    ${AESTHETICS_TAGS.map(([v, h]) => `<span class="ideogram4-tag" data-field="aesthetics" data-value="${v}" title="${h}">${h}</span>`).join('')}
-                </div>
-                <div class="ideogram4-form-row" style="margin-top:6px">
-                    <label>光照</label>
-                    <input type="text" id="ideo4-lighting" placeholder="如: golden hour">
-                </div>
-                <div class="ideogram4-tag-group" id="ideo4-lighting-tags">
-                    ${LIGHTING_TAGS.map(([v, h]) => `<span class="ideogram4-tag" data-field="lighting" data-value="${v}" title="${h}">${h}</span>`).join('')}
-                </div>
-                <div class="ideogram4-form-row" style="margin-top:6px">
-                    <label>媒介</label>
-                    <input type="text" id="ideo4-medium" placeholder="如: photograph">
-                </div>
-                <div class="ideogram4-tag-group" id="ideo4-medium-tags">
-                    ${MEDIUM_TAGS.map(([v, h]) => `<span class="ideogram4-tag" data-field="medium" data-value="${v}" title="${h}">${h}</span>`).join('')}
-                </div>
-                <div id="ideo4-photo-section" style="display:none">
+                <!-- 高级选项 -->
+                <div class="ideogram4-section">
+                    <div class="ideogram4-section-title">高级选项</div>
+                    <div class="ideogram4-form-row">
+                        <label>美学</label>
+                        <input type="text" id="ideo4-aesthetics" placeholder="如: moody, cinematic">
+                    </div>
+                    <div class="ideogram4-tag-group" id="ideo4-aesthetics-tags">
+                        ${AESTHETICS_TAGS.map(([v, h]) => `<span class="ideogram4-tag" data-field="aesthetics" data-value="${v}" title="${h}">${h}</span>`).join('')}
+                    </div>
                     <div class="ideogram4-form-row" style="margin-top:6px">
-                        <label>照片参数</label>
-                        <input type="text" id="ideo4-photo" placeholder="如: 35mm, f/1.4, bokeh">
+                        <label>光照</label>
+                        <input type="text" id="ideo4-lighting" placeholder="如: golden hour">
                     </div>
-                    <div class="ideogram4-tag-group">
-                        ${PHOTO_TAGS.map(([v, h]) => `<span class="ideogram4-tag" data-field="photo" data-value="${v}" title="${h}">${h}</span>`).join('')}
+                    <div class="ideogram4-tag-group" id="ideo4-lighting-tags">
+                        ${LIGHTING_TAGS.map(([v, h]) => `<span class="ideogram4-tag" data-field="lighting" data-value="${v}" title="${h}">${h}</span>`).join('')}
                     </div>
-                </div>
-                <div id="ideo4-artstyle-section" style="display:none">
                     <div class="ideogram4-form-row" style="margin-top:6px">
-                        <label>艺术风格</label>
-                        <input type="text" id="ideo4-artstyle" placeholder="如: cyberpunk, neon-lit">
+                        <label>媒介</label>
+                        <input type="text" id="ideo4-medium" placeholder="如: photograph">
                     </div>
-                    <div class="ideogram4-tag-group">
-                        ${ART_STYLE_TAGS.map(([v, h]) => `<span class="ideogram4-tag" data-field="art_style" data-value="${v}" title="${h}">${h}</span>`).join('')}
+                    <div class="ideogram4-tag-group" id="ideo4-medium-tags">
+                        ${MEDIUM_TAGS.map(([v, h]) => `<span class="ideogram4-tag" data-field="medium" data-value="${v}" title="${h}">${h}</span>`).join('')}
+                    </div>
+                    <div id="ideo4-photo-section" style="display:none">
+                        <div class="ideogram4-form-row" style="margin-top:6px">
+                            <label>照片参数</label>
+                            <input type="text" id="ideo4-photo" placeholder="如: 35mm, f/1.4, bokeh">
+                        </div>
+                        <div class="ideogram4-tag-group">
+                            ${PHOTO_TAGS.map(([v, h]) => `<span class="ideogram4-tag" data-field="photo" data-value="${v}" title="${h}">${h}</span>`).join('')}
+                        </div>
+                    </div>
+                    <div id="ideo4-artstyle-section" style="display:none">
+                        <div class="ideogram4-form-row" style="margin-top:6px">
+                            <label>艺术风格</label>
+                            <input type="text" id="ideo4-artstyle" placeholder="如: cyberpunk, neon-lit">
+                        </div>
+                        <div class="ideogram4-tag-group">
+                            ${ART_STYLE_TAGS.map(([v, h]) => `<span class="ideogram4-tag" data-field="art_style" data-value="${v}" title="${h}">${h}</span>`).join('')}
+                        </div>
+                    </div>
+                    <div class="ideogram4-form-row" style="margin-top:6px">
+                        <label>色板</label>
+                        <input type="text" id="ideo4-palette" placeholder="#FF0000, #00FF00, #0000FF">
                     </div>
                 </div>
-                <div class="ideogram4-form-row" style="margin-top:6px">
-                    <label>色板</label>
-                    <input type="text" id="ideo4-palette" placeholder="#FF0000, #00FF00, #0000FF">
+
+                <!-- 选中元素编辑 -->
+                <div class="ideogram4-section" id="ideo4-element-editor" style="display:none">
+                    <div class="ideogram4-section-title">元素编辑</div>
+                    <div class="ideogram4-form-row">
+                        <label>类型</label>
+                        <select id="ideo4-elem-type">
+                            <option value="obj">物体 (obj)</option>
+                            <option value="text">文字 (text)</option>
+                        </select>
+                    </div>
+                    <div class="ideogram4-form-row">
+                        <label>描述</label>
+                        <textarea id="ideo4-elem-desc" rows="2" placeholder="描述这个元素..."></textarea>
+                    </div>
+                    <div class="ideogram4-form-row" id="ideo4-elem-text-row" style="display:none">
+                        <label>文本</label>
+                        <input type="text" id="ideo4-elem-text" placeholder="文字内容...">
+                    </div>
+                    <div class="ideogram4-form-row">
+                        <label>色板</label>
+                        <input type="text" id="ideo4-elem-palette" placeholder="#FF0000, #00FF00">
+                    </div>
+                </div>
+
+                <!-- JSON 输出 -->
+                <div class="ideogram4-output">
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+                        <span style="font-size:11px;color:#a5b4fc;font-weight:600">JSON 输出</span>
+                        <button class="ideogram4-tool-btn" id="ideo4-btn-copy" style="font-size:10px">📋 复制</button>
+                    </div>
+                    <textarea id="ideo4-output" readonly placeholder="构建的 JSON 提示词将显示在这里..."></textarea>
+                </div>
+
+                <!-- 操作按钮 -->
+                <div class="ideogram4-actions">
+                    <button class="ideogram4-action-btn primary" id="ideo4-btn-build">🔨 构建提示词</button>
+                    <button class="ideogram4-action-btn secondary" id="ideo4-btn-send">📤 发送到节点</button>
                 </div>
             </div>
 
-            <!-- 元素列表 -->
-            <div class="ideogram4-section">
-                <div class="ideogram4-section-title">元素列表</div>
-                <div class="ideogram4-element-list" id="ideo4-element-list">
-                    <div style="color:#666;font-size:11px;padding:8px;text-align:center">暂无元素，在画布上拖拽创建或点击上方按钮添加</div>
+            <!-- ====== 右侧：画布 + 元素列表 ====== -->
+            <div class="ideogram4-body-right">
+                <!-- 工具栏 -->
+                <div class="ideogram4-section">
+                    <div class="ideogram4-toolbar">
+                        <button class="ideogram4-tool-btn" data-action="add-obj">📦 添加物体</button>
+                        <button class="ideogram4-tool-btn" data-action="add-text">📝 添加文字</button>
+                        <button class="ideogram4-tool-btn" data-action="delete">🗑️ 删除</button>
+                        <button class="ideogram4-tool-btn" data-action="clear">🧹 清空</button>
+                    </div>
+                </div>
+
+                <!-- 画布区域 -->
+                <div class="ideogram4-section">
+                    <div class="ideogram4-section-title">画布 (拖拽创建 / 选中移动 / 角点缩放)</div>
+                    <div class="ideogram4-canvas-wrapper">
+                        <canvas id="ideo4-canvas" width="400" height="400"></canvas>
+                    </div>
+                </div>
+
+                <!-- 元素列表 -->
+                <div class="ideogram4-section">
+                    <div class="ideogram4-section-title">元素列表</div>
+                    <div class="ideogram4-element-list" id="ideo4-element-list">
+                        <div style="color:#666;font-size:11px;padding:8px;text-align:center">暂无元素，在画布上拖拽创建或点击上方按钮添加</div>
+                    </div>
                 </div>
             </div>
-
-            <!-- 选中元素编辑 -->
-            <div class="ideogram4-section" id="ideo4-element-editor" style="display:none">
-                <div class="ideogram4-section-title">元素编辑</div>
-                <div class="ideogram4-form-row">
-                    <label>类型</label>
-                    <select id="ideo4-elem-type">
-                        <option value="obj">物体 (obj)</option>
-                        <option value="text">文字 (text)</option>
-                    </select>
-                </div>
-                <div class="ideogram4-form-row">
-                    <label>描述</label>
-                    <textarea id="ideo4-elem-desc" rows="2" placeholder="描述这个元素..."></textarea>
-                </div>
-                <div class="ideogram4-form-row" id="ideo4-elem-text-row" style="display:none">
-                    <label>文本</label>
-                    <input type="text" id="ideo4-elem-text" placeholder="文字内容...">
-                </div>
-                <div class="ideogram4-form-row">
-                    <label>色板</label>
-                    <input type="text" id="ideo4-elem-palette" placeholder="#FF0000, #00FF00">
-                </div>
-            </div>
-        </div>
-
-        <!-- 输出区 -->
-        <div class="ideogram4-output">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-                <span style="font-size:11px;color:#a5b4fc;font-weight:600">JSON 输出</span>
-                <button class="ideogram4-tool-btn" id="ideo4-btn-copy" style="font-size:10px">📋 复制</button>
-            </div>
-            <textarea id="ideo4-output" readonly placeholder="构建的 JSON 提示词将显示在这里..."></textarea>
-        </div>
-
-        <!-- 操作按钮 -->
-        <div class="ideogram4-actions">
-            <button class="ideogram4-action-btn primary" id="ideo4-btn-build">🔨 构建提示词</button>
-            <button class="ideogram4-action-btn secondary" id="ideo4-btn-send">📤 发送到节点</button>
         </div>
         `;
     }
