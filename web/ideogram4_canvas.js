@@ -1074,18 +1074,8 @@ class Ideogram4CanvasPanel {
         }
 
         if (updated > 0) {
-            // 关闭面板并自动执行队列，让节点输出值刷新
             app.ui.dialog.close();
-            console.log(`[Ideogram4] 已更新 ${updated} 个节点，自动执行队列...`);
-            // 自动排队执行，使 Python 端重新计算节点输出
-            if (!app.runningPrompt && typeof app.queuePrompt === 'function') {
-                // 延迟一小段时间确保 UI 已更新再执行
-                setTimeout(() => {
-                    app.queuePrompt(0).catch(err => {
-                        console.warn('[Ideogram4] 自动执行队列失败:', err);
-                    });
-                }, 100);
-            }
+            console.log(`[Ideogram4] 已更新 ${updated} 个节点的画布数据（用户手动 Queue 后生效）`);
         } else {
             // 如果没有找到节点，提示用户
             console.warn('[Ideogram4] 未找到 Ideogram4 画布节点，请先添加一个');
