@@ -702,6 +702,9 @@ class Ideogram4CanvasPanel {
     // 控件绑定
     // ============================================================
     bindControlEvents() {
+        // 面板拖拽移动
+        this.initDrag();
+
         // 关闭/最小化
         this.panel.querySelector('#ideo4-btn-close').addEventListener('click', () => {
             this.panel.classList.add('hidden');
@@ -803,6 +806,49 @@ class Ideogram4CanvasPanel {
                 });
             }
         });
+    }
+
+    // ============================================================
+    // 面板拖拽移动
+    // ============================================================
+    initDrag() {
+        const header = this.panel.querySelector('.ideogram4-header');
+        if (!header) return;
+
+        let isDragging = false;
+        let startX, startY, startLeft, startTop;
+
+        const onMouseDown = (e) => {
+            // 忽略按钮点击
+            if (e.target.closest('.ideogram4-header-btn, .ideogram4-header-actions')) return;
+            isDragging = true;
+            const rect = this.panel.getBoundingClientRect();
+            startX = e.clientX;
+            startY = e.clientY;
+            startLeft = rect.left;
+            startTop = rect.top;
+            this.panel.style.left = startLeft + 'px';
+            this.panel.style.top = startTop + 'px';
+            this.panel.style.right = 'auto';
+            e.preventDefault();
+        };
+
+        const onMouseMove = (e) => {
+            if (!isDragging) return;
+            const dx = e.clientX - startX;
+            const dy = e.clientY - startY;
+            this.panel.style.left = (startLeft + dx) + 'px';
+            this.panel.style.top = (startTop + dy) + 'px';
+            e.preventDefault();
+        };
+
+        const onMouseUp = () => {
+            isDragging = false;
+        };
+
+        header.addEventListener('mousedown', onMouseDown);
+        document.addEventListener('mousemove', onMouseMove);
+        document.addEventListener('mouseup', onMouseUp);
     }
 
     // ============================================================
